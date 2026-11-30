@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="방문 기록과 탐색 비용을 함께 고려하는 적응형 분실물 탐색 경로 추천 도구">
+  <title>어디뒀지? — 분실물 탐색 경로 추천</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#" aria-label="어디뒀지 처음으로">
+      <span class="brand-mark" aria-hidden="true">?</span>
+      <span>어디뒀지?</span>
+    </a>
+    <div class="header-meta">
+      <span class="live-dot" aria-hidden="true"></span>
+      <span>적응형 경로 계산</span>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="hero" aria-labelledby="page-title">
+      <div>
+        <p class="eyebrow">LOST ITEM ROUTE FINDER</p>
+        <h1 id="page-title">확률이 아니라,<br><em>찾는 순서</em>를 바꿉니다.</h1>
+      </div>
+      <p class="hero-copy">마지막 장소만 되짚지 마세요. 방문 기록, 사용 단서, 이동 시간과 장소별 탐색 비용을 함께 계산해 제한 시간 안에 가장 효율적인 경로를 추천합니다.</p>
+    </section>
+
+    <section class="workspace" aria-label="분실물 탐색 도구">
+      <aside class="control-panel">
+        <div class="panel-heading">
+          <span class="section-number">01</span>
+          <div>
+            <h2>탐색 조건</h2>
+            <p>현재 상황을 선택하세요.</p>
+          </div>
+        </div>
+
+        <label class="field-label" for="item-select">잃어버린 물건</label>
+        <div class="select-wrap">
+          <select id="item-select">
+            <option value="charger">USB-C 충전기</option>
+            <option value="umbrella">접이식 우산</option>
+            <option value="earbuds">무선 이어폰</option>
+          </select>
+        </div>
+
+        <div class="time-field">
+          <div class="field-row">
+            <label class="field-label" for="time-range">사용 가능한 시간</label>
+            <output id="time-output" for="time-range">35분</output>
+          </div>
+          <input id="time-range" type="range" min="15" max="60" step="5" value="35">
+          <div class="range-labels"><span>15분</span><span>60분</span></div>
+        </div>
+
+        <fieldset class="clue-field">
+          <legend class="field-label">기억나는 단서</legend>
+          <label class="check-card">
+            <input id="clue-used" type="checkbox" checked>
+            <span class="check-box" aria-hidden="true"></span>
+            <span><strong>물건을 꺼내 사용함</strong><small>사용한 장소의 가능성을 높임</small></span>
+          </label>
+          <label class="check-card">
+            <input id="clue-rushed" type="checkbox" checked>
+            <span class="check-box" aria-hidden="true"></span>
+            <span><strong>급하게 자리를 이동함</strong><small>직전 장소의 가능성을 높임</small></span>
+          </label>
+          <label class="check-card">
+            <input id="clue-rain" type="checkbox">
+            <span class="check-box" aria-hidden="true"></span>
+            <span><strong>비가 온 날이었음</strong><small>우산 사용 장소에 반영</small></span>
+          </label>
+        </fieldset>
+
+        <button id="calculate-button" class="primary-button" type="button">탐색 경로 계산하기</button>
+        <div class="file-actions">
+          <button id="load-button" class="text-button" type="button">JSON 불러오기</button>
+          <input id="file-input" type="file" accept="application/json,.json" hidden>
+          <button id="reset-button" class="text-button" type="button">예시 초기화</button>
+        </div>
+      </aside>
+
+      <section class="result-panel" aria-live="polite">
+        <div class="result-head">
+          <div class="panel-heading compact">
+            <span class="section-number">02</span>
+            <div>
+              <h2>추천 탐색 경로</h2>
+              <p id="result-summary">35분 안에 발견 가능성을 최대화한 결과입니다.</p>
+            </div>
+          </div>
+          <button id="about-button" class="icon-button" type="button" aria-label="알고리즘 설명 열기">i</button>
+        </div>
+
+        <div class="metric-grid">
+          <article class="metric accent">
+            <span>기대 발견확률</span>
+            <strong id="expected-value">—</strong>
+            <small id="expected-delta">경로 계산 전</small>
+          </article>
+          <article class="metric">
+            <span>예상 소요시간</span>
+            <strong id="duration-value">—</strong>
+            <small id="remaining-value">남은 시간 —</small>
+          </article>
+          <article class="metric">
+            <span>탐색 장소</span>
+            <strong id="place-count">—</strong>
+            <small id="algorithm-label">최적화 대기 중</small>
+          </article>
+        </div>
+
+        <div class="visual-grid">
+          <article class="map-card">
+            <div class="card-title-row">
+              <h3>이동 경로</h3>
+              <span id="current-location-badge" class="badge">현재 위치 · 집</span>
+            </div>
+            <svg id="route-map" viewBox="0 0 620 310" role="img" aria-label="장소 연결 그래프와 추천 이동 경로"></svg>
+            <div id="route-legend" class="route-legend"></div>
+          </article>
+
+          <article class="probability-card">
+            <div class="card-title-row">
+              <h3>장소별 위치 가능성</h3>
+              <span class="formula">P(장소 | 단서)</span>
+            </div>
+            <div id="probability-list" class="probability-list"></div>
+          </article>
+        </div>
+
+        <article class="next-card" id="next-card">
+          <div>
+            <span class="next-label">NEXT SEARCH</span>
+            <h3 id="next-title">조건을 확인하고 경로를 계산하세요</h3>
+            <p id="next-detail">탐색 결과를 입력하면 남은 장소의 확률과 경로가 다시 계산됩니다.</p>
+          </div>
+          <div class="next-actions">
+            <button id="found-button" class="found-button" type="button" disabled>발견했어요</button>
+            <button id="not-found-button" class="not-found-button" type="button" disabled>찾지 못했어요</button>
+          </div>
+        </article>
+      </section>
+    </section>
+
+    <section class="method-strip" aria-labelledby="method-title">
+      <div class="method-intro">
+        <span class="section-number inverse">03</span>
+        <div>
+          <p class="eyebrow light">HOW IT WORKS</p>
+          <h2 id="method-title">탐색할수록<br>더 정확해집니다.</h2>
+        </div>
+      </div>
+      <ol class="method-steps">
+        <li><span>기록</span><strong>방문 순서와 행동 단서 분석</strong><p>시간순 리스트와 장소 해시맵으로 사용 흔적을 정리합니다.</p></li>
+        <li><span>계산</span><strong>확률과 탐색 비용 결합</strong><p>그래프 최단거리와 장소별 탐색시간을 함께 비교합니다.</p></li>
+        <li><span>갱신</span><strong>미발견 결과로 다시 계획</strong><p>베이즈 갱신 후 현재 위치에서 다음 경로를 계산합니다.</p></li>
+      </ol>
+    </section>
+  </main>
+
+  <dialog id="about-dialog">
+    <div class="dialog-head">
+      <div><p class="eyebrow">ALGORITHM</p><h2>계산 방식</h2></div>
+      <button id="close-dialog" class="icon-button" type="button" aria-label="닫기">×</button>
+    </div>
+    <div class="dialog-body">
+      <section><h3>1. 위치 가능성</h3><p>마지막 확인 이후 방문 기록을 시간순으로 읽고, 물건 사용·가방 행동·장소 특성·체류시간을 로지스틱 함수로 확률화합니다.</p></section>
+      <section><h3>2. 경로 최적화</h3><p>각 장소의 기대 발견확률(P × 발견률)을 보상으로, 최단 이동시간과 탐색시간을 비용으로 사용합니다. 후보가 12개 이하면 가지치기 완전탐색으로 최적 순서를 구합니다.</p></section>
+      <section><h3>3. 적응형 갱신</h3><p>한 장소에서 찾지 못하면 그 장소의 확률에 (1 − 발견률)을 곱하고 전체를 다시 정규화합니다. 이후 현재 위치와 남은 시간으로 경로를 새로 계산합니다.</p></section>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="app.js"></script>
+</body>
+</html>

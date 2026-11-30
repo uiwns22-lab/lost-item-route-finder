@@ -38,13 +38,30 @@
           </div>
         </div>
 
-        <label class="field-label" for="item-select">잃어버린 물건</label>
-        <div class="select-wrap">
-          <select id="item-select">
-            <option value="charger">USB-C 충전기</option>
-            <option value="umbrella">접이식 우산</option>
-            <option value="earbuds">무선 이어폰</option>
-          </select>
+        <label class="field-label" for="item-input">잃어버린 물건</label>
+        <div class="item-input-wrap">
+          <input id="item-input" type="text" value="USB-C 충전기" list="item-suggestions" placeholder="예: 학생증, 텀블러, 목도리" autocomplete="off">
+          <datalist id="item-suggestions">
+            <option value="USB-C 충전기"></option><option value="접이식 우산"></option>
+            <option value="무선 이어폰"></option><option value="학생증"></option>
+            <option value="텀블러"></option><option value="목도리"></option>
+          </datalist>
+          <span id="item-category" class="category-pill">전자기기</span>
+        </div>
+
+        <div class="date-field">
+          <div class="field-row">
+            <span class="field-label">추적할 날짜 범위</span>
+            <span id="visit-count" class="mini-status">방문 5곳</span>
+          </div>
+          <div class="date-grid">
+            <label><span>시작일</span><input id="start-date" type="date" value="2026-11-29"></label>
+            <label><span>종료일</span><input id="end-date" type="date" value="2026-11-29"></label>
+          </div>
+          <div id="visit-preview" class="visit-preview" aria-live="polite"></div>
+          <button id="timeline-load-button" class="import-button" type="button">방문 기록 JSON 불러오기</button>
+          <input id="timeline-file-input" type="file" accept="application/json,.json" hidden>
+          <p class="helper-text">Google Maps 타임라인 내보내기 또는 프로젝트 JSON을 기기에서 불러옵니다.</p>
         </div>
 
         <div class="time-field">
@@ -57,28 +74,12 @@
         </div>
 
         <fieldset class="clue-field">
-          <legend class="field-label">기억나는 단서</legend>
-          <label class="check-card">
-            <input id="clue-used" type="checkbox" checked>
-            <span class="check-box" aria-hidden="true"></span>
-            <span><strong>물건을 꺼내 사용함</strong><small>사용한 장소의 가능성을 높임</small></span>
-          </label>
-          <label class="check-card">
-            <input id="clue-rushed" type="checkbox" checked>
-            <span class="check-box" aria-hidden="true"></span>
-            <span><strong>급하게 자리를 이동함</strong><small>직전 장소의 가능성을 높임</small></span>
-          </label>
-          <label class="check-card">
-            <input id="clue-rain" type="checkbox">
-            <span class="check-box" aria-hidden="true"></span>
-            <span><strong>비가 온 날이었음</strong><small>우산 사용 장소에 반영</small></span>
-          </label>
+          <legend id="clue-legend" class="field-label">충전기에 대해 기억나는 단서</legend>
+          <div id="clue-list"></div>
         </fieldset>
 
         <button id="calculate-button" class="primary-button" type="button">탐색 경로 계산하기</button>
         <div class="file-actions">
-          <button id="load-button" class="text-button" type="button">JSON 불러오기</button>
-          <input id="file-input" type="file" accept="application/json,.json" hidden>
           <button id="reset-button" class="text-button" type="button">예시 초기화</button>
         </div>
       </aside>
@@ -168,9 +169,9 @@
       <button id="close-dialog" class="icon-button" type="button" aria-label="닫기">×</button>
     </div>
     <div class="dialog-body">
-      <section><h3>1. 위치 가능성</h3><p>마지막 확인 이후 방문 기록을 시간순으로 읽고, 물건 사용·가방 행동·장소 특성·체류시간을 로지스틱 함수로 확률화합니다.</p></section>
-      <section><h3>2. 경로 최적화</h3><p>각 장소의 기대 발견확률(P × 발견률)을 보상으로, 최단 이동시간과 탐색시간을 비용으로 사용합니다. 후보가 12개 이하면 가지치기 완전탐색으로 최적 순서를 구합니다.</p></section>
-      <section><h3>3. 적응형 갱신</h3><p>한 장소에서 찾지 못하면 그 장소의 확률에 (1 − 발견률)을 곱하고 전체를 다시 정규화합니다. 이후 현재 위치와 남은 시간으로 경로를 새로 계산합니다.</p></section>
+      <section><h3>1. 물건 맞춤 단서</h3><p>사용자가 입력한 물건명을 전자기기·우산·문서·의류·열쇠/카드·물병·일반 물건으로 분류하고, 해당 물건의 실제 사용 방식에 맞는 질문과 가중치를 적용합니다.</p></section>
+      <section><h3>2. 날짜별 방문 기록</h3><p>선택한 시작일과 종료일 사이의 방문만 시간순으로 추려 확률 계산 후보로 사용합니다. 타임라인 JSON을 불러오면 같은 방식으로 날짜 범위를 적용합니다.</p></section>
+      <section><h3>3. 경로 최적화와 갱신</h3><p>각 장소의 기대 발견확률을 보상으로, 이동·탐색시간을 비용으로 사용합니다. 미발견 시에는 해당 장소의 확률을 낮춘 후 현재 위치에서 경로를 다시 계산합니다.</p></section>
     </div>
   </dialog>
 

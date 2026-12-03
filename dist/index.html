@@ -61,7 +61,7 @@
           <div id="visit-preview" class="visit-preview" aria-live="polite"></div>
           <button id="timeline-load-button" class="import-button" type="button">방문 기록 JSON 불러오기</button>
           <input id="timeline-file-input" type="file" accept="application/json,.json" hidden>
-          <p class="helper-text">Google Maps 타임라인 내보내기 또는 프로젝트 JSON을 기기에서 불러옵니다.</p>
+          <p class="helper-text">날짜를 먼저 선택하세요. JSON에서는 위 범위의 기록만 불러옵니다. 지도 링크는 원본 JSON의 좌표를 우선 사용해 Google 지도에서 정확한 지점을 엽니다.</p>
         </div>
 
         <div class="time-field">
@@ -120,8 +120,11 @@
               <h3>이동 경로</h3>
               <span id="current-location-badge" class="badge">현재 위치 · 집</span>
             </div>
-            <svg id="route-map" viewBox="0 0 620 310" role="img" aria-label="장소 연결 그래프와 추천 이동 경로"></svg>
-            <div id="route-legend" class="route-legend"></div>
+            <svg id="route-map" viewBox="0 0 620 330" role="img" aria-label="장소 연결 그래프와 추천 이동 경로"></svg>
+            <div class="route-order" aria-label="추천 탐색 순서">
+              <span class="route-order-label">탐색 순서</span>
+              <div id="route-legend" class="route-legend"></div>
+            </div>
           </article>
 
           <article class="probability-card">

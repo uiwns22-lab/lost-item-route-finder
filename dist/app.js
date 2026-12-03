@@ -23,6 +23,17 @@ const BASE_SCENARIO = {
   ]
 };
 
+const KNOWN_PLACE_NAMES = [
+  { lat: 37.4592778, lng: 126.9505833, name: "학생회관 라운지 스낵" },
+  { lat: 37.4591944, lng: 126.9507500, name: "학생회관" },
+  { lat: 37.4592500, lng: 126.9521111, name: "중앙 도서관" },
+  { lat: 37.4589444, lng: 126.9523056, name: "관정 도서관" },
+  { lat: 37.4587222, lng: 126.9522500, name: "관정도서관" },
+  { lat: 37.4566944, lng: 126.9527778, name: "18동" },
+  { lat: 37.4614722, lng: 126.9580278, name: "관악사생활관 GS25" },
+  { lat: 37.4630556, lng: 126.9584167, name: "관악사생활관" }
+];
+
 const CATEGORY_RULES = [
   {
     id: "umbrella", label: "우산·우비", keywords: ["우산", "양산", "우비"], base: .07,
@@ -92,6 +103,7 @@ const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const percent = value => `${(value * 100).toFixed(1)}%`;
 const fmtMinutes = value => `${Math.round(value)}분`;
 const dateOnly = value => String(value || "").slice(0, 10);
+const escapeHtml = value => String(value ?? "").replace(/[&<>'"]/g, character => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" }[character]));
 
 let scenario = clone(BASE_SCENARIO);
 let state = {};
@@ -147,7 +159,11 @@ function renderVisitPreview() {
   const unique = [...new Set(visits.map(visit => visit.locationId))];
   el("visit-count").textContent = visits.length ? `방문 ${unique.length}곳 · 기록 ${visits.length}개` : "방문 기록 없음";
   el("visit-preview").innerHTML = unique.length
-    ? unique.map(id => `<span class="visit-chip">${locations[id]?.name || id}</span>`).join("")
+    ? unique.map(id => {
+      const location = locations[id] || { name: id };
+      const googleUrl = googleMapUrl(location);
+      return `<span class="visit-chip"><span>${escapeHtml(location.name || id)}</span><span class="map-links"><a href="${escapeHtml(googleUrl)}" target="_blank" rel="noopener noreferrer" aria-label="${escapeHtml(location.name)} 원본 위치를 Google 지도에서 확인">Google 지도</a></span></span>`;
+    }).join("")
     : `<span class="visit-chip empty">선택한 날짜에 방문 기록이 없습니다</span>`;
 }
 
@@ -275,12 +291,65 @@ function resetState(showMessage = false) {
 
 function edgeKey(a, b) { return [a, b].sort().join("|"); }
 
+function displayPlaceName(name) {
+  return String(name || "장소")
+    .replace(/서울특별시\s*/gu, "")
+    .replace(/\s+/gu, " ")
+    .trim();
+}
+
+function wrapPlaceName(name, maxChars = 9, maxLines = 2) {
+  const value = displayPlaceName(name);
+  const words = value.split(/(?<=\s|·|-)|(?=\s|·|-)/u).map(word => word.trim()).filter(Boolean);
+  const lines = [];
+  let line = "";
+
+  const pushText = text => {
+    let remaining = text;
+    while (remaining.length > maxChars && lines.length < maxLines - 1) {
+      lines.push(remaining.slice(0, maxChars));
+      remaining = remaining.slice(maxChars);
+    }
+    line = remaining;
+  };
+
+  words.forEach(word => {
+    if (lines.length >= maxLines) return;
+    const candidate = line ? `${line} ${word}` : word;
+    if (candidate.length <= maxChars) {
+      line = candidate;
+    } else if (line) {
+      lines.push(line);
+      line = word;
+    } else {
+      pushText(word);
+    }
+  });
+  if (line && lines.length < maxLines) lines.push(line);
+  if (!lines.length) lines.push(value.slice(0, maxChars));
+  if (lines.join(" ").replace(/\s/gu, "").length < value.replace(/\s/gu, "").length) {
+    lines[lines.length - 1] = `${lines[lines.length - 1].slice(0, Math.max(1, maxChars - 1))}…`;
+  }
+  return lines.slice(0, maxLines);
+}
+
+function googleMapUrl(location) {
+  const coordinate = location.coordinate || coordinateLabel(location.name);
+  if (coordinate) {
+    return `https://www.google.com/maps/search/?api=1&query=${coordinate.lat},${coordinate.lng}`;
+  }
+  const originalQuery = location.originalName || location.name || "";
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(originalQuery)}`;
+}
+
 function renderMap() {
   const map = el("route-map");
   const locations = locationMap();
   const activeIds = activeLocationIds();
   const activeEdges = new Set();
   state.plan.forEach(step => { for (let i = 0; i < step.path.length - 1; i++) activeEdges.add(edgeKey(step.path[i], step.path[i + 1])); });
+  const mapHeight = Math.max(350, ...scenario.locations.map(location => location.y + 108));
+  map.setAttribute("viewBox", `0 0 620 ${mapHeight}`);
   const edges = scenario.edges.map(([a, b]) => `<line class="edge${activeEdges.has(edgeKey(a, b)) ? " active" : ""}" x1="${locations[a].x}" y1="${locations[a].y}" x2="${locations[b].x}" y2="${locations[b].y}"></line>`).join("");
   const planIndex = Object.fromEntries(state.plan.map((step, index) => [step.id, index + 1]));
   const nodes = scenario.locations.map(location => {
@@ -289,14 +358,20 @@ function renderMap() {
     if (location.id === state.currentLocation && activeIds.has(location.id)) classes.push("current");
     if (state.searched.has(location.id)) classes.push("searched");
     if (!activeIds.has(location.id)) classes.push("inactive");
-    const labelY = location.y < 100 ? location.y - 34 : location.y + 48;
-    return `<g class="${classes.join(" ")}"><circle cx="${location.x}" cy="${location.y}" r="18"></circle>
-      ${planIndex[location.id] ? `<text x="${location.x}" y="${location.y + 5}" style="fill:white">${planIndex[location.id]}</text>` : ""}
-      <text x="${location.x}" y="${labelY}">${location.name}</text><text class="node-meta" x="${location.x}" y="${labelY + 16}">탐색 ${location.searchMinutes}분</text></g>`;
+    const labelLines = wrapPlaceName(location.name);
+    const isTopRow = location.y < 100;
+    const labelY = isTopRow ? location.y - (labelLines.length > 1 ? 52 : 42) : location.y + 48;
+    const metaY = isTopRow ? location.y + 42 : labelY + (labelLines.length * 18) + 1;
+    const labelMarkup = labelLines.map((line, index) => `<tspan x="${location.x}" y="${labelY + index * 18}">${escapeHtml(line)}</tspan>`).join("");
+    const numberedNode = planIndex[location.id]
+      ? `<a class="node-link" href="${escapeHtml(googleMapUrl(location))}" target="_blank" rel="noopener noreferrer" aria-label="Google 지도에서 ${escapeHtml(displayPlaceName(location.name))}의 원본 위치 열기"><title>Google 지도에서 원본 JSON 위치 열기</title><circle cx="${location.x}" cy="${location.y}" r="18"></circle><text x="${location.x}" y="${location.y + 5}" style="fill:white">${planIndex[location.id]}</text></a>`
+      : `<circle cx="${location.x}" cy="${location.y}" r="18"></circle>`;
+    return `<g class="${classes.join(" ")}">${numberedNode}
+      <text class="node-label">${labelMarkup}</text><text class="node-meta" x="${location.x}" y="${metaY}">탐색 ${location.searchMinutes}분</text></g>`;
   }).join("");
   map.innerHTML = edges + nodes;
   el("route-legend").innerHTML = state.plan.length
-    ? state.plan.map((step, index) => `<span class="route-chip ${index === 0 ? "active" : ""}">${index + 1}. ${locations[step.id].name}</span>`).join("")
+    ? state.plan.map((step, index) => `<span class="route-chip ${index === 0 ? "active" : ""}">${index + 1}. ${escapeHtml(displayPlaceName(locations[step.id].name))}</span>`).join("")
     : `<span class="route-chip">탐색 가능한 장소 없음</span>`;
 }
 
@@ -370,13 +445,23 @@ function showToast(message) {
 }
 
 function makeLocationsFromVisits(visits) {
-  const names = [...new Set(visits.map(visit => visit.locationName).filter(Boolean))];
+  const cleaned = visits
+    .filter(visit => visit.locationName && !Number.isNaN(new Date(visit.visitedAt).getTime()))
+    .sort((a, b) => new Date(a.visitedAt) - new Date(b.visitedAt));
+  const recentNames = [];
+  for (let index = cleaned.length - 1; index >= 0 && recentNames.length < 12; index--) {
+    if (!recentNames.includes(cleaned[index].locationName)) recentNames.push(cleaned[index].locationName);
+  }
+  const allowed = new Set(recentNames);
+  const limitedVisits = cleaned.filter(visit => allowed.has(visit.locationName));
+  const names = [...new Set(limitedVisits.map(visit => visit.locationName))];
   const locations = names.map((name, index) => ({
-    id: `place_${index}`, name, searchMinutes: 6, clutter: .45, detectionRate: .82,
-    tags: ["방문", index % 2 ? "실내" : "이동"], x: 75 + (index % 4) * 155, y: 80 + Math.floor(index / 4) * 150
+    id: `place_${index}`, name, originalName: name, searchMinutes: 6, clutter: .45, detectionRate: .82,
+    tags: ["방문", index % 2 ? "실내" : "이동"], x: 75 + (index % 4) * 155, y: 70 + Math.floor(index / 4) * 105,
+    coordinate: limitedVisits.find(visit => visit.locationName === name)?.coordinate || coordinateLabel(name)
   }));
   const idByName = Object.fromEntries(locations.map(location => [location.name, location.id]));
-  const normalized = visits.map(visit => ({ ...visit, locationId: idByName[visit.locationName] }));
+  const normalized = limitedVisits.map(visit => ({ ...visit, locationId: idByName[visit.locationName] }));
   const edges = [];
   for (let i = 0; i < normalized.length - 1; i++) {
     const a = normalized[i].locationId, b = normalized[i + 1].locationId;
@@ -392,37 +477,248 @@ function normalizeTimestamp(value) {
   return /^\d{11,}$/.test(text) ? new Date(Number(text)).toISOString() : text;
 }
 
-function normalizeImported(raw) {
-  if (raw.locations && raw.visits) {
+function nestedArraysByKey(value, keys, depth = 0, found = []) {
+  if (!value || depth > 6) return found;
+  if (Array.isArray(value)) {
+    value.forEach(item => nestedArraysByKey(item, keys, depth + 1, found));
+    return found;
+  }
+  if (typeof value !== "object") return found;
+  Object.entries(value).forEach(([key, child]) => {
+    if (keys.includes(key) && Array.isArray(child)) found.push(child);
+    if (child && typeof child === "object") nestedArraysByKey(child, keys, depth + 1, found);
+  });
+  return found;
+}
+
+function coordinateFrom(value) {
+  if (!value) return null;
+  if (typeof value === "string") {
+    const match = value.match(/(?:geo:)?\s*(-?\d+(?:\.\d+)?)\s*[,°]\s*(-?\d+(?:\.\d+)?)/i);
+    return match ? { lat: Number(match[1]), lng: Number(match[2]) } : null;
+  }
+  const lat = value.latitude ?? value.lat ?? value.latitudeDegrees ?? (value.latitudeE7 !== undefined ? Number(value.latitudeE7) / 1e7 : undefined);
+  const lng = value.longitude ?? value.lng ?? value.lon ?? value.longitudeDegrees ?? (value.longitudeE7 !== undefined ? Number(value.longitudeE7) / 1e7 : undefined);
+  return Number.isFinite(Number(lat)) && Number.isFinite(Number(lng)) ? { lat: Number(lat), lng: Number(lng) } : null;
+}
+
+function coordinateLabel(value) {
+  if (typeof value !== "string" || !/^위치\s+/u.test(value.trim())) return null;
+  return coordinateFrom(value.replace(/^위치\s+/u, ""));
+}
+
+function coordinateDistanceMeters(a, b) {
+  const toRadians = degrees => degrees * Math.PI / 180;
+  const lat1 = toRadians(a.lat), lat2 = toRadians(b.lat);
+  const deltaLat = lat2 - lat1, deltaLng = toRadians(b.lng - a.lng);
+  const value = Math.sin(deltaLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(deltaLng / 2) ** 2;
+  return 6371000 * 2 * Math.atan2(Math.sqrt(value), Math.sqrt(1 - value));
+}
+
+function knownPlaceName(coordinate) {
+  if (!coordinate) return "";
+  const closest = KNOWN_PLACE_NAMES
+    .map(place => ({ ...place, distance: coordinateDistanceMeters(coordinate, place) }))
+    .sort((a, b) => a.distance - b.distance)[0];
+  return closest?.distance <= 12 ? closest.name : "";
+}
+
+function needsPlaceLookup(value) {
+  return Boolean(coordinateLabel(value)) || /(?:특별시|광역시|[가-힣]+시\s|[가-힣]+구\s|[가-힣]+동\s|[가-힣]+로\s|[가-힣]+길\s|\d+(?:-\d+)?$)/u.test(String(value || ""));
+}
+
+function visitsInDateRange(visits, startDate, endDate) {
+  return visits.filter(visit => {
+    const date = dateOnly(normalizeTimestamp(visit.visitedAt));
+    return date && (!startDate || date >= startDate) && (!endDate || date <= endDate);
+  });
+}
+
+function friendlyAddress(data) {
+  const address = data?.address || {};
+  const area = address.Neighborhood || address.District || address.City || address.Region;
+  if (address.PlaceName) return area && !address.PlaceName.includes(area) ? `${address.PlaceName} · ${area}` : address.PlaceName;
+  return address.Match_addr || address.LongLabel || address.Address || area || "";
+}
+
+const geocodeCache = new Map();
+
+async function fetchArcgisPlace(coordinate, featureTypes = "") {
+  const params = new URLSearchParams({
+    f: "json", location: `${coordinate.lng},${coordinate.lat}`,
+    langCode: "KOR", outFields: "*"
+  });
+  if (featureTypes) params.set("featureTypes", featureTypes);
+  const response = await fetch(`https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/reverseGeocode?${params}`, {
+    headers: { Accept: "application/json" }
+  });
+  if (!response.ok) throw new Error("장소명 조회 실패");
+  const data = await response.json();
+  if (data.error) throw new Error(data.error.message || "장소명 조회 실패");
+  return data;
+}
+
+async function reverseGeocodeName(coordinate) {
+  const key = `lost-item-place:${coordinate.lat.toFixed(5)},${coordinate.lng.toFixed(5)}`;
+  if (geocodeCache.has(key)) return geocodeCache.get(key);
+  let data;
+  try {
+    const poi = await fetchArcgisPlace(coordinate, "POI");
+    if (poi.address?.PlaceName) data = poi;
+  } catch (_) { /* 가까운 POI가 없으면 일반 주소를 조회합니다. */ }
+  if (!data) data = await fetchArcgisPlace(coordinate);
+  const result = { name: friendlyAddress(data), isPlace: Boolean(data.address?.PlaceName) };
+  if (result.name) geocodeCache.set(key, result);
+  return result;
+}
+
+async function resolveCoordinateNames(imported) {
+  const targets = imported.locations
+    .map(location => ({ location, coordinate: location.coordinate || coordinateLabel(location.name) }))
+    .filter(target => target.coordinate && (knownPlaceName(target.coordinate) || needsPlaceLookup(target.location.name)));
+  if (!targets.length) return { imported, resolved: 0, failed: 0 };
+
+  const replacements = new Map();
+  let failed = 0;
+  for (const target of targets) {
+    const oldName = target.location.name;
+    if (!target.location.originalName) target.location.originalName = oldName;
+    target.location.coordinate = target.coordinate;
+    const knownName = knownPlaceName(target.coordinate);
+    if (knownName) {
+      target.location.name = knownName;
+      target.location.nameSource = "known";
+      replacements.set(oldName, knownName);
+      continue;
+    }
+    try {
+      const result = await reverseGeocodeName(target.coordinate);
+      const shouldReplace = result.isPlace || Boolean(coordinateLabel(oldName));
+      if (result.name && shouldReplace) {
+        target.location.name = result.name;
+        target.location.nameSource = result.isPlace ? "place" : "address";
+        replacements.set(oldName, result.name);
+      } else if (!result.name) failed += 1;
+    } catch (_) { failed += 1; }
+  }
+  imported.visits.forEach(visit => {
+    if (replacements.has(visit.locationName)) visit.locationName = replacements.get(visit.locationName);
+  });
+  return { imported, resolved: replacements.size, failed };
+}
+
+function placeName(value, fallback = "") {
+  if (!value) return fallback;
+  if (typeof value === "string") {
+    const coordinate = coordinateFrom(value);
+    return coordinate ? `위치 ${coordinate.lat.toFixed(4)}, ${coordinate.lng.toFixed(4)}` : value;
+  }
+  const direct = value.name ?? value.placeName ?? value.address ?? value.formattedAddress ?? value.semanticType ?? value.placeId;
+  if (direct && typeof direct === "string") return direct;
+  const coordinate = coordinateFrom(value) || coordinateFrom(value.latLng) || coordinateFrom(value.location);
+  return coordinate ? `위치 ${coordinate.lat.toFixed(4)}, ${coordinate.lng.toFixed(4)}` : fallback;
+}
+
+function durationHours(start, end, fallback = 1) {
+  const startDate = new Date(normalizeTimestamp(start));
+  const endDate = new Date(normalizeTimestamp(end));
+  const value = (endDate - startDate) / 3600000;
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+function visitFromPlaceVisit(placeVisit, parent = {}) {
+  if (!placeVisit) return null;
+  const duration = placeVisit.duration || parent.duration || {};
+  const start = duration.startTimestamp ?? duration.startTimestampMs ?? placeVisit.startTime ?? parent.startTime ?? placeVisit.arrived_at ?? placeVisit.arrivedAt;
+  const end = duration.endTimestamp ?? duration.endTimestampMs ?? placeVisit.endTime ?? parent.endTime ?? placeVisit.departed_at ?? placeVisit.departedAt;
+  const location = placeVisit.location || placeVisit.place || placeVisit.topCandidate?.placeLocation || placeVisit.topCandidate || placeVisit;
+  const name = placeName(location, placeName(placeVisit.topCandidate, placeVisit.semanticType || "이름 없는 장소"));
+  if (!start) return null;
+  return { locationName: name, coordinate: coordinateFrom(location) || coordinateFrom(location.latLng) || coordinateFrom(location.location), visitedAt: normalizeTimestamp(start), duration: durationHours(start, end), actions: [], conditions: [] };
+}
+
+function visitsFromSemanticSegments(segments) {
+  return segments.map(segment => {
+    const visit = segment.visit || segment.placeVisit;
+    if (!visit) return null;
+    const candidate = visit.topCandidate || visit.location || visit.place || visit;
+    const location = candidate.placeLocation || candidate.location || candidate;
+    const name = placeName(location, placeName(candidate, visit.semanticType || "이름 없는 장소"));
+    if (!segment.startTime && !visit.startTime) return null;
+    const start = segment.startTime || visit.startTime;
+    const end = segment.endTime || visit.endTime;
+    return { locationName: name, coordinate: coordinateFrom(location) || coordinateFrom(location.latLng) || coordinateFrom(location.location), visitedAt: normalizeTimestamp(start), duration: durationHours(start, end), actions: [], conditions: [] };
+  }).filter(Boolean);
+}
+
+function visitsFromRawLocations(points, startDate = "", endDate = "") {
+  const normalized = points.map(point => {
+    const coordinate = coordinateFrom(point) || coordinateFrom(point.location) || coordinateFrom(point.latLng);
+    const timestamp = point.timestamp ?? point.timestampMs ?? point.time ?? point.date ?? point.startTime;
+    if (!coordinate || !timestamp) return null;
+    const bucketLat = (Math.round(coordinate.lat * 500) / 500).toFixed(3);
+    const bucketLng = (Math.round(coordinate.lng * 500) / 500).toFixed(3);
+    return { coordinate, timestamp: normalizeTimestamp(timestamp), bucket: `${bucketLat},${bucketLng}` };
+  }).filter(point => point && (!startDate || dateOnly(point.timestamp) >= startDate) && (!endDate || dateOnly(point.timestamp) <= endDate))
+    .sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+  const groups = [];
+  normalized.forEach(point => {
+    const last = groups.at(-1);
+    if (last?.bucket === point.bucket) last.end = point.timestamp;
+    else groups.push({ ...point, start: point.timestamp, end: point.timestamp });
+  });
+  const meaningful = groups.filter(group => durationHours(group.start, group.end, 0) >= .08);
+  const selected = meaningful.length ? meaningful : groups;
+  return selected.map(group => ({
+    locationName: `위치 ${group.coordinate.lat.toFixed(3)}, ${group.coordinate.lng.toFixed(3)}`,
+    coordinate: group.coordinate,
+    visitedAt: group.start,
+    duration: Math.max(.1, durationHours(group.start, group.end, .1)), actions: [], conditions: []
+  }));
+}
+
+function normalizeImported(raw, startDate = "", endDate = "") {
+  if (!raw || typeof raw !== "object") throw new Error("JSON 파일의 최상위 구조를 확인해 주세요.");
+  if (!Array.isArray(raw) && Array.isArray(raw.locations) && Array.isArray(raw.visits)) {
     const locations = raw.locations.map((location, index) => ({
-      id: location.id, name: location.name, searchMinutes: Number(location.search_minutes ?? location.searchMinutes ?? 6),
+      id: location.id ?? `place_${index}`, name: location.name ?? location.placeName ?? `장소 ${index + 1}`, searchMinutes: Number(location.search_minutes ?? location.searchMinutes ?? 6),
+      originalName: location.originalName ?? location.name ?? location.placeName ?? location.address ?? `장소 ${index + 1}`,
       clutter: Number(location.clutter ?? .5), detectionRate: Number(location.detection_rate ?? location.detectionRate ?? .8),
-      tags: location.tags || [], x: location.x ?? 75 + (index % 4) * 155, y: location.y ?? 80 + Math.floor(index / 4) * 150
+      tags: location.tags || [], x: location.x ?? 75 + (index % 4) * 155, y: location.y ?? 80 + Math.floor(index / 4) * 150,
+      coordinate: coordinateFrom(location) || coordinateFrom(location.location) || coordinateLabel(location.name)
     }));
-    const visits = raw.visits.map(visit => ({
+    const visits = visitsInDateRange(raw.visits.map(visit => ({
       locationId: visit.location_id ?? visit.locationId,
       visitedAt: visit.arrived_at ?? visit.visitedAt ?? visit.startTime,
       duration: Number(visit.duration ?? (((new Date(visit.departed_at) - new Date(visit.arrived_at)) / 3600000) || 1)),
       actions: visit.actions || [], conditions: visit.conditions || []
-    }));
-    return { startLocation: raw.start_location ?? raw.startLocation ?? visits[0]?.locationId, locations, edges: raw.edges || [], visits, itemName: raw.item?.name };
+    })), startDate, endDate);
+    if (!visits.length) throw new Error(`${startDate}부터 ${endDate}까지의 방문 기록이 없습니다.`);
+    const usedIds = new Set(visits.map(visit => visit.locationId));
+    const selectedLocations = locations.filter(location => usedIds.has(location.id));
+    const selectedEdges = (raw.edges || []).filter(edge => usedIds.has(edge[0]) && usedIds.has(edge[1]));
+    return { startLocation: visits[0]?.locationId, locations: selectedLocations, edges: selectedEdges, visits, itemName: raw.item?.name };
   }
-  const objects = raw.timelineObjects || [];
-  const oldVisits = objects.map(object => object.placeVisit).filter(Boolean).map(visit => ({
-    locationName: visit.location?.name || visit.location?.address || "이름 없는 장소",
-    visitedAt: normalizeTimestamp(visit.duration?.startTimestamp || visit.duration?.startTimestampMs),
-    duration: (visit.duration?.endTimestamp || visit.duration?.endTimestampMs) && (visit.duration?.startTimestamp || visit.duration?.startTimestampMs)
-      ? (new Date(normalizeTimestamp(visit.duration.endTimestamp || visit.duration.endTimestampMs)) - new Date(normalizeTimestamp(visit.duration.startTimestamp || visit.duration.startTimestampMs))) / 3600000 : 1,
-    actions: [], conditions: []
-  }));
-  const segments = raw.semanticSegments || [];
-  const newVisits = segments.filter(segment => segment.visit).map(segment => ({
-    locationName: segment.visit.topCandidate?.placeLocation?.name || segment.visit.topCandidate?.placeLocation?.address || segment.visit.topCandidate?.semanticType || "이름 없는 장소",
-    visitedAt: segment.startTime, duration: segment.endTime ? (new Date(segment.endTime) - new Date(segment.startTime)) / 3600000 : 1,
-    actions: [], conditions: []
-  }));
-  const visits = oldVisits.length ? oldVisits : newVisits;
-  if (!visits.length) throw new Error("지원하는 방문 기록을 찾지 못했습니다.");
+  const roots = Array.isArray(raw) ? [raw] : [];
+  const objectArrays = roots.concat(nestedArraysByKey(raw, ["timelineObjects"]));
+  const oldVisits = objectArrays.flat().map(object => visitFromPlaceVisit(object?.placeVisit, object)).filter(Boolean);
+  const segmentArrays = roots.concat(nestedArraysByKey(raw, ["semanticSegments", "segments"]));
+  const newVisits = segmentArrays.flatMap(visitsFromSemanticSegments);
+  const directArrays = nestedArraysByKey(raw, ["placeVisits", "visits"]);
+  const directVisits = directArrays.flat().map(visit => visitFromPlaceVisit(visit.placeVisit || visit.visit || visit, visit)).filter(Boolean);
+  let visits = oldVisits.length ? oldVisits : newVisits.length ? newVisits : directVisits;
+  if (!visits.length) {
+    const locationArrays = nestedArraysByKey(raw, ["locations", "records"]);
+    if (Array.isArray(raw)) locationArrays.unshift(raw);
+    visits = locationArrays.flatMap(points => visitsFromRawLocations(points, startDate, endDate));
+    if (!visits.length && locationArrays.some(points => points.length)) throw new Error(`${startDate}부터 ${endDate}까지의 방문 기록이 없습니다.`);
+  }
+  if (!visits.length) {
+    const keys = Array.isArray(raw) ? "배열" : Object.keys(raw).slice(0, 6).join(", ") || "키 없음";
+    throw new Error(`방문 기록을 찾지 못했습니다. 감지된 항목: ${keys}`);
+  }
+  visits = visitsInDateRange(visits, startDate, endDate);
+  if (!visits.length) throw new Error(`${startDate}부터 ${endDate}까지의 방문 기록이 없습니다.`);
   return makeLocationsFromVisits(visits);
 }
 
@@ -463,14 +759,28 @@ el("timeline-load-button").addEventListener("click", () => el("timeline-file-inp
 el("timeline-file-input").addEventListener("change", async event => {
   const file = event.target.files[0];
   if (!file) return;
+  const loadButton = el("timeline-load-button");
+  loadButton.disabled = true;
+  loadButton.textContent = "방문 장소 확인 중…";
   try {
-    const imported = normalizeImported(JSON.parse(await file.text()));
+    const requestedStart = el("start-date").value;
+    const requestedEnd = el("end-date").value;
+    if (!requestedStart || !requestedEnd || requestedStart > requestedEnd) throw new Error("올바른 시작일과 종료일을 먼저 선택해 주세요.");
+    const normalized = normalizeImported(JSON.parse(await file.text()), requestedStart, requestedEnd);
+    const coordinateCount = normalized.locations.filter(location => (location.coordinate || coordinateLabel(location.name)) && needsPlaceLookup(location.name)).length;
+    if (coordinateCount) showToast(`${coordinateCount}개 좌표의 장소명을 찾고 있습니다…`);
+    const { imported, resolved, failed } = await resolveCoordinateNames(normalized);
     scenario = imported;
     if (imported.itemName) el("item-input").value = imported.itemName;
-    activeCategory = inferCategory(el("item-input").value); renderClues(false); updateDateBounds(); resetState();
-    showToast(`${file.name}에서 ${scenario.visits.length}개의 방문 기록을 불러왔습니다.`);
+    activeCategory = inferCategory(el("item-input").value); renderClues(false); resetState();
+    const geocodeResult = resolved ? ` · 장소명 ${resolved}곳 변환` : failed ? " · 장소명 조회 실패로 좌표 유지" : "";
+    showToast(`${requestedStart} ~ ${requestedEnd} 기록 ${scenario.visits.length}개를 불러왔습니다${geocodeResult}.`);
   } catch (error) { showToast(error.message || "JSON 구조를 확인해 주세요."); }
-  event.target.value = "";
+  finally {
+    loadButton.disabled = false;
+    loadButton.textContent = "방문 기록 JSON 불러오기";
+    event.target.value = "";
+  }
 });
 el("about-button").addEventListener("click", () => el("about-dialog").showModal());
 el("close-dialog").addEventListener("click", () => el("about-dialog").close());

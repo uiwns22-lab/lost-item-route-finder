@@ -1,5 +1,5 @@
 # 분실물 탐색 경로 추천
-<img width="805" height="161" alt="image" src="https://github.com/user-attachments/assets/3a18c7ab-b59a-4d22-9898-897aa940cdab" />
+
 
 
 분실물 탐색 알고리즘을 브라우저에서 실행할 수 있도록 옮긴 정적 웹사이트입니다. 별도 서버 없이 `dist/index.html`을 직접 열거나 정적 호스팅 서비스에 `dist` 폴더를 배포하면 됩니다.
